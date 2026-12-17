@@ -8,7 +8,7 @@ RUN apt-get update \
 
 WORKDIR /app
 
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 COPY apps/api/package.json ./apps/api/package.json
 COPY apps/mobile/package.json ./apps/mobile/package.json
 COPY packages/learning ./packages/learning
@@ -33,4 +33,4 @@ EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD ["node", "apps/api/scripts/healthcheck.mjs"]
 
-CMD ["pnpm", "--filter", "@fluency/api", "start"]
+CMD ["pnpm", "--filter", "@fluency/api", "exec", "next", "start", "-H", "0.0.0.0", "-p", "3000"]

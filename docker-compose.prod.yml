@@ -29,15 +29,33 @@ services:
     depends_on:
       fluency-postgres:
         condition: service_healthy
-    env_file:
-      - apps/api/.env.production
     environment:
       NODE_ENV: production
       PORT: "3000"
       HOSTNAME: "0.0.0.0"
       DATABASE_URL: postgresql://${POSTGRES_USER:-fluency}:${POSTGRES_PASSWORD}@fluency-postgres:5432/${POSTGRES_DB:-fluency_activator}?schema=public
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:?Set BETTER_AUTH_URL}
+      REQUIRE_EMAIL_VERIFICATION: ${REQUIRE_EMAIL_VERIFICATION:-0}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
+      STORAGE_S3_BUCKET: ${STORAGE_S3_BUCKET:-}
+      STORAGE_S3_ENDPOINT: ${STORAGE_S3_ENDPOINT:-}
+      STORAGE_S3_REGION: ${STORAGE_S3_REGION:-auto}
+      STORAGE_S3_FORCE_PATH_STYLE: ${STORAGE_S3_FORCE_PATH_STYLE:-1}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AUDIO_TTS_PROVIDER: ${AUDIO_TTS_PROVIDER:-gemini}
+      ALLOW_PAID_TTS: ${ALLOW_PAID_TTS:-0}
+      GEMINI_TTS_MODEL: ${GEMINI_TTS_MODEL:-gemini-2.5-flash-preview-tts}
+      GEMINI_TTS_VOICE: ${GEMINI_TTS_VOICE:-Kore}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_TTS_USD_PER_CHAR: ${GEMINI_TTS_USD_PER_CHAR:-0.000016}
+    volumes:
+      - fluency_audio_data:/app/apps/api/.audio
     command: >
-      sh -c "pnpm --filter @fluency/api db:migrate && pnpm --filter @fluency/api start"
+      sh -c "pnpm --filter @fluency/api db:migrate && pnpm --filter @fluency/api exec next start -H 0.0.0.0 -p 3000"
     networks:
       - fluency_internal
       - dokploy-network
@@ -68,11 +86,24 @@ services:
     depends_on:
       fluency-postgres:
         condition: service_healthy
-    env_file:
-      - apps/api/.env.production
     environment:
       NODE_ENV: production
       DATABASE_URL: postgresql://${POSTGRES_USER:-fluency}:${POSTGRES_PASSWORD}@fluency-postgres:5432/${POSTGRES_DB:-fluency_activator}?schema=public
+      STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
+      STORAGE_S3_BUCKET: ${STORAGE_S3_BUCKET:-}
+      STORAGE_S3_ENDPOINT: ${STORAGE_S3_ENDPOINT:-}
+      STORAGE_S3_REGION: ${STORAGE_S3_REGION:-auto}
+      STORAGE_S3_FORCE_PATH_STYLE: ${STORAGE_S3_FORCE_PATH_STYLE:-1}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AUDIO_TTS_PROVIDER: ${AUDIO_TTS_PROVIDER:-gemini}
+      ALLOW_PAID_TTS: ${ALLOW_PAID_TTS:-0}
+      GEMINI_TTS_MODEL: ${GEMINI_TTS_MODEL:-gemini-2.5-flash-preview-tts}
+      GEMINI_TTS_VOICE: ${GEMINI_TTS_VOICE:-Kore}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_TTS_USD_PER_CHAR: ${GEMINI_TTS_USD_PER_CHAR:-0.000016}
+    volumes:
+      - fluency_audio_data:/app/apps/api/.audio
     command: ["pnpm", "--filter", "@fluency/api", "worker:audio"]
     networks:
       - fluency_internal
@@ -90,6 +121,7 @@ services:
 
 volumes:
   fluency_pg_data:
+  fluency_audio_data:
 
 networks:
   fluency_internal:
