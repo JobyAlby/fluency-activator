@@ -1,0 +1,17 @@
+node_modules/
+.next/
+.expo/
+/apps/mobile/android/
+.env
+.env.local
+.env.production
+.env.*.local
+dist/
+.npm-cache/
+.verification/
+/apps/api/.audio/
+*.tsbuildinfo
+*.apk
+*.aab
+*.keystore
+*.jks

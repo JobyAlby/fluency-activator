@@ -1,0 +1,569 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  STUDENT
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum EnrollmentStatus {
+  ACTIVE
+  REVOKED
+}
+
+enum ContentStatus {
+  DRAFT
+  REVIEW
+  APPROVED
+  PUBLISHED
+  ARCHIVED
+}
+
+enum AudioJobStatus {
+  QUEUED
+  PROCESSING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum SessionMode {
+  SEE_AND_SPEAK
+  LISTEN_AND_REPEAT
+  RAPID_FIRE
+  RANDOM_PRACTICE
+  WORD_TILES
+  FORMAL_ASSESSMENT
+  MIXED_BOX_CHALLENGE
+}
+
+enum SessionStatus {
+  IN_PROGRESS
+  COMPLETED
+  ABANDONED
+}
+
+enum AnswerModality {
+  SPOKEN
+  TYPED
+  WORD_TILES
+  MIXED
+}
+
+model Pattern {
+  box             String
+  level           Int
+  subject         String
+  verb            String
+  id              String
+  position        Int
+  label           String
+  prompt          String
+  answer          String
+  acceptedAnswers String[]
+  audioUrl        String
+
+  @@id([box, level, subject, verb, id])
+  @@unique([box, level, subject, verb, position])
+}
+
+model User {
+  id            String     @id
+  name          String
+  email         String     @unique
+  emailVerified Boolean    @default(false)
+  image         String?
+  role          UserRole   @default(STUDENT)
+  status        UserStatus @default(ACTIVE)
+  preferences   Json?
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  sessions           Session[]
+  accounts           Account[]
+  enrollments        Enrollment[]    @relation("StudentEnrollments")
+  grantedEnrollments Enrollment[]    @relation("GrantedByAdmin")
+  auditLogs          AdminAuditLog[]
+  importBatches      ImportBatch[]
+  practiceSessions   PracticeSession[]
+  sessionAttempts    SessionAttempt[]
+  exerciseStats      UserExerciseStats[]
+  levelProgress      UserLevelProgress[]
+}
+
+model Session {
+  id        String   @id
+  expiresAt DateTime
+  token     String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId])
+}
+
+model Verification {
+  id         String    @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime? @default(now())
+  updatedAt  DateTime? @updatedAt
+
+  @@index([identifier])
+}
+
+model Enrollment {
+  id          String           @id @default(cuid())
+  userId      String
+  scopeKey    String           @default("ALL")
+  boxGroupId  String?
+  status      EnrollmentStatus @default(ACTIVE)
+  notes       String?
+  grantedById String?
+  grantedAt   DateTime         @default(now())
+  revokedAt   DateTime?
+  updatedAt   DateTime         @updatedAt
+
+  user      User      @relation("StudentEnrollments", fields: [userId], references: [id], onDelete: Cascade)
+  grantedBy User?     @relation("GrantedByAdmin", fields: [grantedById], references: [id], onDelete: SetNull)
+  boxGroup  BoxGroup? @relation(fields: [boxGroupId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, scopeKey])
+  @@index([userId, status])
+}
+
+model BoxGroup {
+  id          String       @id @default(cuid())
+  slug        String       @unique
+  title       String
+  description String?
+  sortOrder   Int          @default(0)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  boxes       FluencyBox[]
+  enrollments Enrollment[]
+}
+
+model FluencyBox {
+  id                   String        @id @default(cuid())
+  boxGroupId           String
+  code                 String        @unique
+  title                String
+  description          String?
+  auxiliaries          String[]
+  fixedDimensions      Json?
+  shuffledDimensions   Json?
+  linguisticDimensions Json?
+  metadata             Json?
+  sortOrder            Int           @default(0)
+  status               ContentStatus @default(DRAFT)
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+
+  boxGroup     BoxGroup         @relation(fields: [boxGroupId], references: [id], onDelete: Cascade)
+  combinations BoxCombination[]
+
+  @@index([boxGroupId, sortOrder])
+}
+
+model Subject {
+  id             String   @id @default(cuid())
+  code           String   @unique
+  label          String
+  malayalamLabel String
+  metadata       Json?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  combinations BoxCombination[]
+}
+
+model Verb {
+  id               String   @id @default(cuid())
+  baseForm         String   @unique
+  malayalamMeaning String
+  metadata         Json?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  combinations BoxCombination[]
+}
+
+model BoxCombination {
+  id           String   @id @default(cuid())
+  fluencyBoxId String
+  level        Int      @default(1)
+  subjectId    String?
+  verbId       String?
+  title        String
+  metadata     Json?
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  fluencyBox FluencyBox @relation(fields: [fluencyBoxId], references: [id], onDelete: Cascade)
+  subject    Subject?   @relation(fields: [subjectId], references: [id], onDelete: SetNull)
+  verb       Verb?      @relation(fields: [verbId], references: [id], onDelete: SetNull)
+  exercises  Exercise[]
+
+  @@unique([fluencyBoxId, level, subjectId, verbId])
+  @@index([fluencyBoxId, level])
+}
+
+model Exercise {
+  id                  String        @id @default(cuid())
+  combinationId       String
+  code                String
+  position            Int
+  status              ContentStatus @default(DRAFT)
+  currentRevisionId   String?
+  publishedRevisionId String?
+  importBatchId       String?
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  combination     BoxCombination          @relation(fields: [combinationId], references: [id], onDelete: Cascade)
+  importBatch     ImportBatch?            @relation(fields: [importBatchId], references: [id], onDelete: SetNull)
+  revisions       ExerciseRevision[]
+  issuedQuestions IssuedSessionQuestion[]
+  attempts        SessionAttempt[]
+  userStats       UserExerciseStats[]
+
+  @@unique([combinationId, code])
+  @@index([combinationId, position])
+  @@index([status])
+}
+
+model ExerciseRevision {
+  id                 String        @id @default(cuid())
+  exerciseId         String
+  version            Int
+  label              String
+  prompt             String
+  answer             String
+  acceptedAnswers    String[]
+  recognitionAliases String[]
+  difficulty         Int           @default(1)
+  audioUrl           String?
+  metadata           Json?
+  status             ContentStatus @default(DRAFT)
+  changeNote         String?
+  createdById        String?
+  approvedById       String?
+  publishedAt        DateTime?
+  createdAt          DateTime      @default(now())
+
+  exercise        Exercise                @relation(fields: [exerciseId], references: [id], onDelete: Cascade)
+  audioLinks      ExerciseAudioLink[]
+  audioJobs       AudioGenerationJob[]
+  issuedQuestions IssuedSessionQuestion[]
+  attempts        SessionAttempt[]
+
+  @@unique([exerciseId, version])
+  @@index([exerciseId, status])
+}
+
+model ImportBatch {
+  id          String   @id @default(cuid())
+  filename    String
+  fileType    String
+  status      String
+  totalRows   Int
+  validRows   Int
+  errorRows   Int
+  errors      Json?
+  createdById String?
+  createdAt   DateTime @default(now())
+
+  createdBy User?      @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  exercises Exercise[]
+}
+
+model AdminAuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  action     String
+  targetType String
+  targetId   String
+  details    Json?
+  createdAt  DateTime @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([targetType, targetId])
+  @@index([createdAt])
+}
+
+model AudioAsset {
+  id            String   @id @default(cuid())
+  cacheKey      String   @unique
+  storageDriver String
+  storageKey    String
+  url           String
+  sourceType    String   @default("GENERATED")
+  provider      String
+  model         String
+  voice         String
+  language      String   @default("en-US")
+  speakingStyle String?
+  speakingRate  Float?
+  text          String
+  mimeType      String   @default("audio/mpeg")
+  byteSize      Int
+  durationMs    Int?
+  createdById   String?
+  createdAt     DateTime @default(now())
+
+  links ExerciseAudioLink[]
+  jobs  AudioGenerationJob[]
+
+  @@index([provider, createdAt])
+}
+
+model ExerciseAudioLink {
+  id                 String   @id @default(cuid())
+  exerciseRevisionId String
+  audioAssetId       String
+  role               String   @default("PRIMARY")
+  isActive           Boolean  @default(true)
+  createdAt          DateTime @default(now())
+
+  exerciseRevision ExerciseRevision @relation(fields: [exerciseRevisionId], references: [id], onDelete: Cascade)
+  audioAsset       AudioAsset       @relation(fields: [audioAssetId], references: [id], onDelete: Cascade)
+
+  @@unique([exerciseRevisionId, role])
+  @@index([audioAssetId])
+}
+
+model AudioGenerationJob {
+  id                 String         @id @default(cuid())
+  pgBossJobId        String?
+  exerciseRevisionId String?
+  cacheKey           String
+  text               String
+  provider           String
+  model              String
+  voice              String
+  language           String         @default("en-US")
+  speakingStyle      String?
+  speakingRate       Float?
+  status             AudioJobStatus @default(QUEUED)
+  attempts           Int            @default(0)
+  maxAttempts        Int            @default(3)
+  reusedCache        Boolean        @default(false)
+  audioAssetId       String?
+  errorMessage       String?
+  requestedById      String?
+  startedAt          DateTime?
+  completedAt        DateTime?
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  exerciseRevision ExerciseRevision? @relation(fields: [exerciseRevisionId], references: [id], onDelete: SetNull)
+  audioAsset       AudioAsset?       @relation(fields: [audioAssetId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([cacheKey])
+}
+
+model AudioBudgetPolicy {
+  id                  String   @id @default("default")
+  paidTtsEnabled      Boolean  @default(false)
+  dailyCharLimit      Int      @default(10000)
+  monthlyCharLimit    Int      @default(100000)
+  dailyCostLimitUsd   Float    @default(5.0)
+  monthlyCostLimitUsd Float    @default(50.0)
+  maxConcurrentJobs   Int      @default(2)
+  maxRetries          Int      @default(3)
+  defaultProvider     String   @default("windows")
+  defaultVoice        String   @default("Kore")
+  updatedById         String?
+  updatedAt           DateTime @updatedAt
+}
+
+model ApiUsageLedger {
+  id                    String   @id @default(cuid())
+  jobId                 String?  @unique
+  provider              String
+  model                 String
+  characters            Int
+  estimatedCostUsd      Float    @default(0)
+  providerReportedUnits Int?
+  status                String   @default("RESERVED")
+  createdAt             DateTime @default(now())
+
+  @@index([createdAt, status])
+}
+
+model MasteryPolicy {
+  id                      String   @id @default("default")
+  level1Questions         Int      @default(8)
+  level2Questions         Int      @default(12)
+  level3Questions         Int      @default(16)
+  combinedQuestions       Int      @default(18)
+  overallAccuracyMin      Float    @default(0.85)
+  combinationAccuracyMin  Float    @default(0.75)
+  boxAccuracyMin          Float    @default(0.75)
+  requiredPassedAssessments Int    @default(2)
+  minCategorySamples      Int      @default(4)
+  rollingEvidenceWindow   Int      @default(4)
+  requireSpokenForUnlock  Boolean  @default(false)
+  rapidFireDefaultSeconds Int      @default(60)
+  updatedById             String?
+  updatedAt               DateTime @updatedAt
+}
+
+model PracticeSession {
+  id                 String         @id @default(cuid())
+  userId             String
+  mode               SessionMode
+  boxCode            String?
+  level              Int
+  isFormalAssessment Boolean        @default(false)
+  modality           AnswerModality @default(MIXED)
+  timeLimitSeconds   Int?
+  totalQuestions     Int
+  answeredQuestions  Int            @default(0)
+  correctCount       Int            @default(0)
+  accuracy           Float?
+  passed             Boolean?
+  policySnapshot     Json?
+  status             SessionStatus  @default(IN_PROGRESS)
+  startedAt          DateTime       @default(now())
+  completedAt        DateTime?
+
+  user            User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  issuedQuestions IssuedSessionQuestion[]
+  attempts        SessionAttempt[]
+
+  @@index([userId, mode, status])
+  @@index([userId, boxCode, level, isFormalAssessment])
+}
+
+model IssuedSessionQuestion {
+  id                 String    @id @default(cuid())
+  opaqueToken        String    @unique
+  sessionId          String
+  exerciseId         String
+  exerciseRevisionId String
+  position           Int
+  answered           Boolean   @default(false)
+  issuedAt           DateTime  @default(now())
+  answeredAt         DateTime?
+
+  session          PracticeSession  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  exercise         Exercise         @relation(fields: [exerciseId], references: [id], onDelete: Cascade)
+  exerciseRevision ExerciseRevision @relation(fields: [exerciseRevisionId], references: [id], onDelete: Restrict)
+  attempt          SessionAttempt?
+
+  @@unique([sessionId, position])
+  @@index([sessionId, answered])
+}
+
+model SessionAttempt {
+  id                 String         @id @default(cuid())
+  sessionId          String
+  issuedQuestionId   String         @unique
+  userId             String
+  exerciseId         String
+  exerciseRevisionId String
+  modality           AnswerModality
+  submittedText      String
+  correct            Boolean
+  evaluationCode     String
+  errorCategories    String[]
+  expectedBox        String?
+  answeredBox        String?
+  responseTimeMs     Int?
+  createdAt          DateTime       @default(now())
+
+  session          PracticeSession       @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  issuedQuestion   IssuedSessionQuestion @relation(fields: [issuedQuestionId], references: [id], onDelete: Cascade)
+  user             User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  exercise         Exercise              @relation(fields: [exerciseId], references: [id], onDelete: Cascade)
+  exerciseRevision ExerciseRevision      @relation(fields: [exerciseRevisionId], references: [id], onDelete: Restrict)
+
+  @@index([userId, exerciseId])
+  @@index([userId, expectedBox, answeredBox])
+  @@index([sessionId])
+}
+
+model UserExerciseStats {
+  id                  String    @id @default(cuid())
+  userId              String
+  exerciseId          String
+  attempts            Int       @default(0)
+  correctCount        Int       @default(0)
+  spokenAttempts      Int       @default(0)
+  spokenCorrect       Int       @default(0)
+  typedAttempts       Int       @default(0)
+  typedCorrect        Int       @default(0)
+  consecutiveCorrect  Int       @default(0)
+  lastErrorCategories String[]
+  lastAttemptAt       DateTime?
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  exercise Exercise @relation(fields: [exerciseId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, exerciseId])
+  @@index([userId, lastAttemptAt])
+}
+
+model UserLevelProgress {
+  id                   String    @id @default(cuid())
+  userId               String
+  scopeKey             String
+  boxCode              String?
+  level                Int
+  unlocked             Boolean   @default(false)
+  typedPassedCount     Int       @default(0)
+  spokenPassedCount    Int       @default(0)
+  totalPassedCount     Int       @default(0)
+  typedMastered        Boolean   @default(false)
+  spokenMastered       Boolean   @default(false)
+  spokenMasteryPending Boolean   @default(false)
+  levelCompleted       Boolean   @default(false)
+  bestAccuracy         Float?
+  lastAssessedAt       DateTime?
+  updatedAt            DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, scopeKey])
+  @@index([userId, boxCode, level])
+}

@@ -1,0 +1,8 @@
+{
+  "name": "fluency-activator",
+  "private": true,
+  "packageManager": "pnpm@10.13.1",
+  "scripts": {
+    "test": "node --test --test-isolation=none packages/learning/*.test.mjs apps/api/lib/*.test.mjs apps/mobile/src/*.test.mjs curriculum/*.test.mjs"
+  }
+}

@@ -1,0 +1,98 @@
+services:
+  fluency-postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-fluency_activator}
+      POSTGRES_USER: ${POSTGRES_USER:-fluency}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - fluency_pg_data:/var/lib/postgresql/data
+    networks:
+      - fluency_internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-fluency} -d ${POSTGRES_DB:-fluency_activator}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.75"
+
+  fluency-web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      fluency-postgres:
+        condition: service_healthy
+    env_file:
+      - apps/api/.env.production
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      HOSTNAME: "0.0.0.0"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-fluency}:${POSTGRES_PASSWORD}@fluency-postgres:5432/${POSTGRES_DB:-fluency_activator}?schema=public
+    command: >
+      sh -c "pnpm --filter @fluency/api db:migrate && pnpm --filter @fluency/api start"
+    networks:
+      - fluency_internal
+      - dokploy-network
+    healthcheck:
+      test: ["CMD", "node", "apps/api/scripts/healthcheck.mjs"]
+      interval: 30s
+      timeout: 5s
+      start_period: 25s
+      retries: 3
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.fluency-web.rule=Host(`${APP_DOMAIN:?Set APP_DOMAIN}`)"
+      - "traefik.http.routers.fluency-web.entrypoints=websecure"
+      - "traefik.http.routers.fluency-web.tls.certresolver=letsencrypt"
+      - "traefik.http.services.fluency-web.loadbalancer.server.port=3000"
+    deploy:
+      resources:
+        limits:
+          memory: 768M
+          cpus: "1.0"
+
+  fluency-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    stop_grace_period: 20s
+    depends_on:
+      fluency-postgres:
+        condition: service_healthy
+    env_file:
+      - apps/api/.env.production
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-fluency}:${POSTGRES_PASSWORD}@fluency-postgres:5432/${POSTGRES_DB:-fluency_activator}?schema=public
+    command: ["pnpm", "--filter", "@fluency/api", "worker:audio"]
+    networks:
+      - fluency_internal
+    healthcheck:
+      test: ["CMD", "node", "apps/api/scripts/audio-worker.mjs", "--check"]
+      interval: 60s
+      timeout: 10s
+      start_period: 15s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.75"
+
+volumes:
+  fluency_pg_data:
+
+networks:
+  fluency_internal:
+    internal: true
+  dokploy-network:
+    external: true

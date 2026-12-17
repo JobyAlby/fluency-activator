@@ -1,0 +1,34 @@
+[
+  {
+    "id": "will-affirmative",
+    "label": "Affirmative",
+    "prompt": "അവൻ വരും",
+    "answer": "He will come.",
+    "acceptedAnswers": ["He'll come."],
+    "audioUrl": "/audio/will-affirmative.mp3"
+  },
+  {
+    "id": "will-negative",
+    "label": "Negative",
+    "prompt": "അവൻ വരില്ല",
+    "answer": "He won't come.",
+    "acceptedAnswers": ["He will not come."],
+    "audioUrl": "/audio/will-negative.mp3"
+  },
+  {
+    "id": "will-question",
+    "label": "Question",
+    "prompt": "അവൻ വരുമോ?",
+    "answer": "Will he come?",
+    "acceptedAnswers": [],
+    "audioUrl": "/audio/will-question.mp3"
+  },
+  {
+    "id": "will-when-question",
+    "label": "When question",
+    "prompt": "അവൻ എപ്പോൾ വരും?",
+    "answer": "When will he come?",
+    "acceptedAnswers": [],
+    "audioUrl": "/audio/will-when-question.mp3"
+  }
+]

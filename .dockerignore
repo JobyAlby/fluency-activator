@@ -1,0 +1,12 @@
+node_modules
+.git
+.npm-cache
+.verification
+.audio
+**/.next
+**/node_modules
+apps/mobile/android
+apps/mobile/dist
+apps/api/.env
+apps/api/.env.local
+apps/api/public/audio/*.tmp
