@@ -1,3 +1,5 @@
+import { createHash, randomUUID } from "node:crypto";
+import { AUDIO_ROLES, audioTextForRole } from "./audio-role.mjs";
 import { PgBoss } from "pg-boss";
 import {
   commitAudioBudget,
@@ -43,15 +45,16 @@ export function getSharedBoss(connectionString = process.env.DATABASE_URL) {
   return globalThis.fluencyBossPromise;
 }
 
-export async function linkAssetToRevision(prisma, { exerciseRevisionId, audioAsset }) {
+export async function linkAssetToRevision(prisma, { exerciseRevisionId, audioAsset, role = "PRIMARY" }) {
   if (!exerciseRevisionId || !audioAsset) return;
+  if (!AUDIO_ROLES.includes(role)) throw new Error("Invalid audio role.");
 
   await prisma.exerciseAudioLink.upsert({
-    where: { exerciseRevisionId_role: { exerciseRevisionId, role: "PRIMARY" } },
+    where: { exerciseRevisionId_role: { exerciseRevisionId, role } },
     create: {
       exerciseRevisionId,
       audioAssetId: audioAsset.id,
-      role: "PRIMARY",
+      role,
       isActive: true,
     },
     update: {
@@ -59,6 +62,8 @@ export async function linkAssetToRevision(prisma, { exerciseRevisionId, audioAss
       isActive: true,
     },
   });
+
+  if (role !== "PRIMARY") return;
 
   const revision = await prisma.exerciseRevision.update({
     where: { id: exerciseRevisionId },
@@ -100,7 +105,8 @@ export async function enqueueAudioGeneration({
   provider,
   model,
   voice,
-  language = "en-US",
+  role = "PRIMARY",
+  language = role === "PRIMARY" ? "en-US" : "ml-IN",
   speakingStyle,
   speakingRate = null,
   forceRegenerate = false,
@@ -109,7 +115,7 @@ export async function enqueueAudioGeneration({
 }) {
   const revision = await db.exerciseRevision.findUnique({
     where: { id: exerciseRevisionId },
-    select: { id: true, answer: true },
+    select: { id: true, answer: true, prompt: true, metadata: true },
   });
   if (!revision) {
     const err = new Error("Exercise revision not found.");
@@ -119,25 +125,35 @@ export async function enqueueAudioGeneration({
 
   const policy = await getOrCreateBudgetPolicy(db);
   const resolvedProvider = provider || policy.defaultProvider || "windows";
+  if (!AUDIO_ROLES.includes(role)) throw new Error("Invalid audio role.");
+  if (role !== "PRIMARY" && resolvedProvider === "windows") {
+    const err = new Error("Choose Gemini for Malayalam generation or upload a Malayalam recording.");
+    err.code = "MALAYALAM_PROVIDER_REQUIRED";
+    throw err;
+  }
   const resolvedVoice =
     voice || (resolvedProvider === "gemini" ? policy.defaultVoice || "Kore" : undefined);
 
   const config = buildAudioCacheConfig({
-    text: revision.answer,
+    text: audioTextForRole(revision, role),
     provider: resolvedProvider,
     model,
     voice: resolvedVoice,
     language,
-    speakingStyle,
+    speakingStyle: speakingStyle ?? (role === "PRIMARY" ? undefined :
+      "Read only the Malayalam sentence below in a clear, natural Malayalam voice. Preserve the wording."),
     speakingRate,
     env,
   });
-  const cacheKey = computeAudioCacheKey(config);
+  const baseCacheKey = computeAudioCacheKey(config);
+  const cacheKey = forceRegenerate
+    ? createHash("sha256").update(baseCacheKey + randomUUID()).digest("hex") + ".mp3"
+    : baseCacheKey;
 
   if (!forceRegenerate) {
     const existingAsset = await db.audioAsset.findUnique({ where: { cacheKey } });
     if (existingAsset) {
-      await linkAssetToRevision(db, { exerciseRevisionId, audioAsset: existingAsset });
+      await linkAssetToRevision(db, { exerciseRevisionId, audioAsset: existingAsset, role });
       const now = new Date();
       const job = await db.audioGenerationJob.create({
         data: {
@@ -148,6 +164,7 @@ export async function enqueueAudioGeneration({
           model: config.model,
           voice: config.voice,
           language: config.language,
+          role,
           speakingStyle: config.style,
           speakingRate: config.speakingRate,
           status: "COMPLETED",
@@ -188,6 +205,7 @@ export async function enqueueAudioGeneration({
       model: config.model,
       voice: config.voice,
       language: config.language,
+      role,
       speakingStyle: config.style,
       speakingRate: config.speakingRate,
       status: "QUEUED",
@@ -250,6 +268,7 @@ export async function processAudioJob({
           await linkAssetToRevision(db, {
             exerciseRevisionId: job.exerciseRevisionId,
             audioAsset: existingAsset,
+            role: job.role,
           });
         }
         await db.audioGenerationJob.update({
@@ -320,6 +339,7 @@ export async function processAudioJob({
       await linkAssetToRevision(db, {
         exerciseRevisionId: job.exerciseRevisionId,
         audioAsset: asset,
+        role: job.role,
       });
     }
 

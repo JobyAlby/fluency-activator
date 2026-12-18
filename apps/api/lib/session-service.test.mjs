@@ -8,18 +8,20 @@ import {
   submitSessionAnswer,
 } from "./session-service.mjs";
 
-test("sanitizeQuestionForMode hides answers, audio, and structural labels in FORMAL_ASSESSMENT", () => {
+test("sanitizeQuestionForMode keeps Malayalam audio and hides answers, English audio, and structural labels in FORMAL_ASSESSMENT", () => {
   const item = {
     prompt: "അവൻ വരും",
     label: "Affirmative",
     answer: "He will come.",
     audioUrl: "/audio/will-affirmative.mp3",
+    questionAudioUrl: "/audio/will-affirmative-ml.mp3",
   };
   const sanitized = sanitizeQuestionForMode(item, "FORMAL_ASSESSMENT", 1, "tok_123");
   assert.deepEqual(sanitized, {
     questionToken: "tok_123",
     position: 1,
     prompt: "അവൻ വരും",
+    questionAudioUrl: "/audio/will-affirmative-ml.mp3",
   });
   assert.equal("answer" in sanitized, false);
   assert.equal("audioUrl" in sanitized, false);

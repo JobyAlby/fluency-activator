@@ -1,3 +1,4 @@
+import { AUDIO_ROLES } from "../../../../../../lib/audio-role.mjs";
 import { z } from "zod";
 import { enqueueAudioGeneration, getSharedBoss } from "../../../../../../lib/audio-queue.mjs";
 import { recordAuditLog } from "../../../../../../lib/audit.mjs";
@@ -8,6 +9,7 @@ export const runtime = "nodejs";
 
 const generateSchema = z.object({
   exerciseRevisionIds: z.array(z.string().trim().min(1)).min(1).max(200),
+  role: z.enum(AUDIO_ROLES).default("PRIMARY"),
   provider: z.enum(["windows", "gemini"]).optional(),
   voice: z.string().trim().min(1).max(80).optional(),
   speakingStyle: z.string().trim().max(300).optional(),
@@ -48,6 +50,7 @@ export async function POST(request) {
         boss,
         exerciseRevisionId,
         provider: body.provider,
+        role: body.role,
         voice: body.voice,
         speakingStyle: body.speakingStyle,
         speakingRate: body.speakingRate ?? null,
@@ -80,6 +83,7 @@ export async function POST(request) {
       errorCount: errors.length,
       provider: body.provider || "default",
       forceRegenerate: body.forceRegenerate,
+      role: body.role,
     },
   });
 

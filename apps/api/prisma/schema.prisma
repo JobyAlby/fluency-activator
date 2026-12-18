@@ -371,6 +371,7 @@ model ExerciseAudioLink {
 }
 
 model AudioGenerationJob {
+  role               String         @default("PRIMARY")
   id                 String         @id @default(cuid())
   pgBossJobId        String?
   exerciseRevisionId String?

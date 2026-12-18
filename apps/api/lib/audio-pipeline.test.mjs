@@ -128,3 +128,15 @@ test("normalizeUploadedAudioToMp3 rejects invalid file extensions and spoofed he
     /failed header validation/,
   );
 });
+
+test("replacing a Malayalam recording touches only its own audio link", async () => {
+  const { linkAssetToRevision } = await import("./audio-queue.mjs");
+  const links = new Map([["PRIMARY", { audioAssetId: "english" }]]);
+  const db = { exerciseAudioLink: { async upsert({ where, update }) {
+    links.set(where.exerciseRevisionId_role.role, update);
+  } } };
+  await linkAssetToRevision(db, { exerciseRevisionId: "r1", audioAsset: { id: "ml-old" }, role: "QUESTION" });
+  await linkAssetToRevision(db, { exerciseRevisionId: "r1", audioAsset: { id: "ml-new" }, role: "QUESTION" });
+  assert.equal(links.get("PRIMARY").audioAssetId, "english");
+  assert.equal(links.get("QUESTION").audioAssetId, "ml-new");
+});

@@ -55,22 +55,19 @@ export function buildWeaknessWeights(statsRows = []) {
   return weights;
 }
 
-export function formatCombinedPrompt(prompt, metadata) {
-  if (typeof prompt !== "string") return "";
-  const box = String(metadata?.box || "").toLowerCase();
-  const subject = String(metadata?.subject || "").toLowerCase();
-  if ((box === "need" || box === "can") && subject === "he" && !prompt.startsWith("അവന് ")) {
-    return `അവന് ${prompt}`;
-  }
-  return prompt;
-}
+import { formatCombinedPrompt } from "./audio-role.mjs";
+export { formatCombinedPrompt };
 
 export function sanitizeQuestionForMode(item, mode, position, opaqueToken, level = 1) {
+  const questionAudio = mode !== "LISTEN_AND_REPEAT" && item.questionAudioUrl
+    ? { questionAudioUrl: item.questionAudioUrl }
+    : {};
   if (mode === "FORMAL_ASSESSMENT" || mode === "MIXED_BOX_CHALLENGE" || level >= 4) {
     return {
       questionToken: opaqueToken,
       position,
       prompt: item.prompt,
+      ...questionAudio,
     };
   }
   if (mode === "WORD_TILES") {
@@ -78,6 +75,7 @@ export function sanitizeQuestionForMode(item, mode, position, opaqueToken, level
       questionToken: opaqueToken,
       position,
       prompt: item.prompt,
+      ...questionAudio,
       label: item.label,
       tiles: buildWordTiles(item.answer),
     };
@@ -96,6 +94,7 @@ export function sanitizeQuestionForMode(item, mode, position, opaqueToken, level
     questionToken: opaqueToken,
     position,
     prompt: item.prompt,
+    ...questionAudio,
     label: item.label,
   };
 }
@@ -134,7 +133,7 @@ async function loadBoxPool(prisma, boxCode, maxLevel) {
         take: 1,
         include: {
           audioLinks: {
-            where: { isActive: true, role: "PRIMARY" },
+            where: { isActive: true },
             include: { audioAsset: { select: { url: true } } },
           },
         },
@@ -146,7 +145,7 @@ async function loadBoxPool(prisma, boxCode, maxLevel) {
     .map((ex) => {
       const rev = ex.revisions[0];
       if (!rev) return null;
-      const linkedUrl = rev.audioLinks[0]?.audioAsset?.url ?? null;
+      const linkedUrl = rev.audioLinks.find((link) => link.role === "PRIMARY")?.audioAsset?.url;
       const meta =
         rev.metadata && typeof rev.metadata === "object"
           ? rev.metadata
@@ -169,6 +168,7 @@ async function loadBoxPool(prisma, boxCode, maxLevel) {
         tier: meta.tier ?? ex.combination.level,
         label: rev.label,
         prompt: rev.prompt,
+        questionAudioUrl: rev.audioLinks.find((link) => link.role === "QUESTION")?.audioAsset?.url,
         answer: rev.answer,
         acceptedAnswers: rev.acceptedAnswers,
         recognitionAliases: rev.recognitionAliases,
@@ -213,7 +213,7 @@ async function loadCombinedPool(prisma, level) {
         take: 1,
         include: {
           audioLinks: {
-            where: { isActive: true, role: "PRIMARY" },
+            where: { isActive: true },
             include: { audioAsset: { select: { url: true } } },
           },
         },
@@ -226,7 +226,7 @@ async function loadCombinedPool(prisma, level) {
       const rev = ex.revisions[0];
       if (!rev) return null;
       const boxCode = ex.combination.fluencyBox.code;
-      const linkedUrl = rev.audioLinks[0]?.audioAsset?.url ?? null;
+      const linkedUrl = rev.audioLinks.find((link) => link.role === "PRIMARY")?.audioAsset?.url;
       const meta =
         rev.metadata && typeof rev.metadata === "object"
           ? rev.metadata
@@ -249,6 +249,9 @@ async function loadCombinedPool(prisma, level) {
         tier: meta.tier ?? ex.combination.level,
         label: rev.label,
         prompt: formatCombinedPrompt(rev.prompt, meta),
+        questionAudioUrl: rev.audioLinks.find((link) => link.role === (
+          formatCombinedPrompt(rev.prompt, meta) === rev.prompt ? "QUESTION" : "COMBINED_QUESTION"
+        ))?.audioAsset?.url,
         answer: rev.answer,
         acceptedAnswers: rev.acceptedAnswers,
         recognitionAliases: rev.recognitionAliases,
@@ -551,7 +554,7 @@ export async function submitSessionAnswer({
         exerciseRevision: {
           include: {
             audioLinks: {
-              where: { isActive: true, role: "PRIMARY" },
+              where: { isActive: true },
               include: { audioAsset: { select: { url: true } } },
             },
           },
@@ -567,7 +570,7 @@ export async function submitSessionAnswer({
     }
 
     const rev = issued.exerciseRevision;
-    const effectiveAudioUrl = rev.audioLinks[0]?.audioAsset?.url || rev.audioUrl || "";
+    const effectiveAudioUrl = rev.audioLinks.find((link) => link.role === "PRIMARY")?.audioAsset?.url || rev.audioUrl || "";
 
     let evalResult;
     let wordMatch = null;

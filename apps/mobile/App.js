@@ -399,7 +399,7 @@ function Practice({ box, level, onBack }) {
               <AudioButton url={feedback.audioUrl} audio={audio} />
               {!!audio.audioError && <Text accessibilityLiveRegion="polite" style={styles.darkDescription}>{audio.audioError}</Text>}
               {!feedback.correct && <Action label="Try this prompt again" variant="plain" onPress={clearAnswer} />}
-              <Action label={index + 1 === questions.length ? 'See results' : 'Next prompt'}
+              <Action label={index + 1 === questions.length ? 'See results' : 'Next question'}
                 icon="arrow-right" variant="light" onPress={advance} />
             </View>
           ) : (
@@ -582,6 +582,13 @@ function SessionRunner({ box, level, mode, preferences = DEFAULT_PREFERENCES, on
 
   const questions = sessionState?.questions;
   const question = questions?.[index];
+  const questionAudioUrl = summary ? undefined : question?.questionAudioUrl;
+  const { play: playAudio, playSequence, stop: stopAudio } = audio;
+
+  useEffect(() => {
+    if (!questionAudioUrl || !question?.questionToken) return;
+    playAudio(questionAudioUrl);
+  }, [question?.questionToken, questionAudioUrl, playAudio]);
 
   useEffect(() => {
     active.current = true;
@@ -734,6 +741,7 @@ function SessionRunner({ box, level, mode, preferences = DEFAULT_PREFERENCES, on
   async function submit() {
     const response = answer.trim();
     if (!question || !response || capture.current !== 'idle' || submitting.current || feedback) return;
+    stopAudio();
     submitting.current = true;
     setGrading(true);
     setProblem('');
@@ -755,11 +763,11 @@ function SessionRunner({ box, level, mode, preferences = DEFAULT_PREFERENCES, on
       if (result.correct) {
         setScore((s) => s + 1);
         hapticSuccess(preferences.reducedMotion);
-        if (preferences.autoPlayAudio && mode !== 'FORMAL_ASSESSMENT' && result.audioUrl) {
-          audio.play(result.audioUrl, { rate: playbackRate });
-        }
       } else {
         hapticNotice(preferences.reducedMotion);
+      }
+      if (preferences.autoPlayAudio) {
+        playSequence([questionAudioUrl, result.audioUrl], { rate: playbackRate });
       }
       if (result.sessionCompleted && result.summary) {
         onSessionFinished?.();
@@ -846,6 +854,15 @@ function SessionRunner({ box, level, mode, preferences = DEFAULT_PREFERENCES, on
           <View style={styles.promptArea}>
             <Text style={styles.stageMeta}>{mode === 'LISTEN_AND_REPEAT' ? 'LISTEN AND REPEAT' : 'SAY IT IN ENGLISH'}</Text>
             <Text accessibilityRole="header" style={styles.prompt}>{question.prompt}</Text>
+            {questionAudioUrl && !feedback ? (
+              <Action label="Replay Malayalam question" icon="volume-2" variant="plain"
+                disabled={recording || grading} onPress={() => {
+                  if (capture.current === 'idle') playAudio(questionAudioUrl);
+                }} />
+            ) : null}
+            {questionAudioUrl && !feedback && audio.audioError ? (
+              <Text accessibilityLiveRegion="polite" style={styles.speechNotice}>{audio.audioError}</Text>
+            ) : null}
             {mode === 'LISTEN_AND_REPEAT' && question.targetText ? (
               <Text style={styles.darkDescription}>{question.targetText}</Text>
             ) : null}
@@ -884,8 +901,18 @@ function SessionRunner({ box, level, mode, preferences = DEFAULT_PREFERENCES, on
                 <Text style={styles.darkDescription}>{feedback.explanation.note}</Text>
               ) : null}
               {!feedback.correct ? <Text style={styles.darkDescription}>Your answer: {answer}</Text> : null}
-              {!isFormal && feedback.audioUrl ? <AudioButton url={feedback.audioUrl} audio={audio} /> : null}
-              <Action label={feedback.sessionCompleted ? 'See results' : 'Next prompt'}
+              {questionAudioUrl || feedback.audioUrl ? (
+                <Action
+                  label={questionAudioUrl && feedback.audioUrl ? 'Replay both' : questionAudioUrl ? 'Replay Malayalam question' : 'Replay English answer'}
+                  icon="volume-2"
+                  variant="plain"
+                  onPress={() => playSequence([questionAudioUrl, feedback.audioUrl], { rate: playbackRate })}
+                />
+              ) : null}
+              {audio.audioError ? (
+                <Text accessibilityLiveRegion="polite" style={styles.speechNotice}>{audio.audioError}</Text>
+              ) : null}
+              <Action label={feedback.sessionCompleted ? 'See results' : 'Next question'}
                 icon="arrow-right" variant="light" onPress={advance} />
             </View>
           ) : mode === 'WORD_TILES' ? (

@@ -19,6 +19,7 @@ function formatBytes(bytes) {
 
 export default function AdminAudioStudioPage() {
   const [studio, setStudio] = useState(null);
+  const [role, setRole] = useState("PRIMARY");
   const [filter, setFilter] = useState("all");
   const [provider, setProvider] = useState("windows");
   const [voice, setVoice] = useState("Microsoft Zira Desktop");
@@ -74,27 +75,34 @@ export default function AdminAudioStudioPage() {
     setError("");
     setMessage("");
     try {
-      const res = await fetch("/api/v1/admin/audio/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          exerciseRevisionIds: revisionIds,
-          provider,
-          voice,
-          speakingRate: Number(speakingRate) || 1.0,
-          forceRegenerate,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setError(data?.error?.message || "Could not queue audio generation.");
-        return;
+      let queued = 0;
+      let reused = 0;
+      let failed = 0;
+      for (let start = 0; start < revisionIds.length; start += 25) {
+        const res = await fetch("/api/v1/admin/audio/generate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            exerciseRevisionIds: revisionIds.slice(start, start + 25),
+            provider,
+            role,
+            voice,
+            speakingRate: Number(speakingRate) || 1.0,
+            forceRegenerate,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          await loadStudio();
+          if (queued || reused) setMessage("Queued " + queued + " and reused " + reused + " before stopping.");
+          setError(data?.error?.message || "Could not queue audio generation.");
+          return;
+        }
+        queued += data.queued?.length || 0;
+        reused += data.reused?.length || 0;
+        failed += data.errors?.length || 0;
       }
-      setMessage(
-        `Queued ${data.queued?.length || 0} job(s), reused ${data.reused?.length || 0} cached asset(s)${
-          data.errors?.length ? `, ${data.errors.length} error(s)` : ""
-        }.`,
-      );
+      setMessage("Queued " + queued + " job(s), reused " + reused + " cached asset(s), " + failed + " error(s).");
       await loadStudio();
     } finally {
       setBusy(false);
@@ -110,6 +118,7 @@ export default function AdminAudioStudioPage() {
       const formData = new FormData();
       formData.append("exerciseRevisionId", revisionId);
       formData.append("file", file);
+      formData.append("role", role);
       const res = await fetch("/api/v1/admin/audio/upload", {
         method: "POST",
         body: formData,
@@ -121,6 +130,8 @@ export default function AdminAudioStudioPage() {
       }
       setMessage("Manual recording normalized to MP3 and linked.");
       await loadStudio();
+    } catch {
+      setError("Could not upload the recording. Try again.");
     } finally {
       setBusy(false);
     }
@@ -178,7 +189,13 @@ export default function AdminAudioStudioPage() {
     }
   }
 
-  const items = studio?.items || [];
+  const items = (studio?.items || []).filter((item) => (
+    role !== "COMBINED_QUESTION" || item.combinedPrompt !== item.prompt
+  )).map((item) => {
+    if (role === "PRIMARY") return item;
+    const asset = item.assetsByRole?.[role] ?? null;
+    return { ...item, asset, audioUrl: asset?.url, missingAudio: !asset?.url };
+  });
   const filteredItems = filter === "missing" ? items.filter((i) => i.missingAudio) : items;
   const missingIds = items.filter((i) => i.missingAudio).map((i) => i.revisionId);
   const voiceOptions = studio?.availableVoices?.[provider] || [voice];
@@ -246,12 +263,20 @@ export default function AdminAudioStudioPage() {
                 Exercise Audio Coverage ({items.length - missingIds.length}/{items.length} ready)
               </h2>
               <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                <select aria-label="Recording type" className="select" style={{ width: "auto" }} value={role} onChange={(e) => {
+                  setRole(e.target.value);
+                  if (e.target.value !== "PRIMARY") handleProviderChange("gemini");
+                }}>
+                  <option value="PRIMARY">English model answer</option>
+                  <option value="QUESTION">Malayalam question</option>
+                  <option value="COMBINED_QUESTION">Malayalam question with subject context</option>
+                </select>
                 <select className="select" style={{ width: "auto" }} value={filter} onChange={(e) => setFilter(e.target.value)}>
                   <option value="all">All Exercises ({items.length})</option>
                   <option value="missing">Missing Audio ({missingIds.length})</option>
                 </select>
                 <select className="select" style={{ width: "auto" }} value={provider} onChange={(e) => handleProviderChange(e.target.value)}>
-                  <option value="windows">Local Windows SAPI (Free)</option>
+                  <option value="windows" disabled={role !== "PRIMARY"}>Local Windows SAPI (Free)</option>
                   <option value="gemini">Gemini TTS (Paid Policy)</option>
                 </select>
                 <select className="select" style={{ width: "auto" }} value={voice} onChange={(e) => setVoice(e.target.value)}>
@@ -286,7 +311,7 @@ export default function AdminAudioStudioPage() {
                 <thead>
                   <tr>
                     <th>Exercise</th>
-                    <th>English Target</th>
+                    <th>Recording text</th>
                     <th>Preview</th>
                     <th>Actions</th>
                   </tr>
@@ -299,8 +324,7 @@ export default function AdminAudioStudioPage() {
                         <div style={{ fontSize: 12, color: "var(--text-muted)" }}>{item.label} (v{item.version})</div>
                       </td>
                       <td>
-                        <div>{item.answer}</div>
-                        <div style={{ fontSize: 12, color: "var(--text-muted)" }}>{item.prompt}</div>
+                        <div>{role === "PRIMARY" ? item.answer : role === "COMBINED_QUESTION" ? item.combinedPrompt : item.prompt}</div>
                       </td>
                       <td>
                         {item.audioUrl ? (
@@ -325,12 +349,17 @@ export default function AdminAudioStudioPage() {
                             {item.audioUrl ? "Regenerate" : "Generate"}
                           </button>
                           <label className="btn btn-sm" style={{ cursor: "pointer" }}>
-                            Upload
+                            {item.audioUrl ? "Replace recording" : "Upload recording"}
                             <input
                               type="file"
                               accept=".mp3,.wav,.m4a,.ogg,.aac,.webm"
                               style={{ display: "none" }}
-                              onChange={(e) => handleUpload(item.revisionId, e.target.files?.[0])}
+                              disabled={busy}
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                e.target.value = "";
+                                handleUpload(item.revisionId, file);
+                              }}
                             />
                           </label>
                           {item.asset?.id ? (

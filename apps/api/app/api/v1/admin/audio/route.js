@@ -1,3 +1,4 @@
+import { formatCombinedPrompt } from "../../../../../lib/audio-role.mjs";
 import { getOrCreateBudgetPolicy, getUsageSummary } from "../../../../../lib/audio-budget.mjs";
 import { AVAILABLE_VOICES } from "../../../../../lib/audio-pipeline.mjs";
 import { requireApiAccess, jsonOk } from "../../../../../lib/auth-guard.mjs";
@@ -21,11 +22,12 @@ export async function GET(request) {
           },
         },
         revisions: {
-          orderBy: { version: "desc" },
+          where: { status: { not: "ARCHIVED" } },
+          orderBy: [{ status: "desc" }, { version: "desc" }],
           take: 1,
           include: {
             audioLinks: {
-              where: { isActive: true, role: "PRIMARY" },
+              where: { isActive: true },
               include: {
                 audioAsset: {
                   select: {
@@ -64,7 +66,8 @@ export async function GET(request) {
     .map((ex) => {
       const rev = ex.revisions[0];
       if (!rev) return null;
-      const primaryAsset = rev.audioLinks[0]?.audioAsset ?? null;
+      const assetsByRole = Object.fromEntries(rev.audioLinks.map((link) => [link.role, link.audioAsset]));
+      const primaryAsset = assetsByRole.PRIMARY ?? null;
       const effectiveAudioUrl = primaryAsset?.url || rev.audioUrl || null;
       return {
         exerciseId: ex.id,
@@ -80,6 +83,8 @@ export async function GET(request) {
         audioUrl: effectiveAudioUrl,
         missingAudio: !effectiveAudioUrl,
         asset: primaryAsset,
+        assetsByRole,
+        combinedPrompt: formatCombinedPrompt(rev.prompt, rev.metadata),
       };
     })
     .filter(Boolean);

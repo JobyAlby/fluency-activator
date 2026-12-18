@@ -15,3 +15,4 @@ dist/
 *.aab
 *.keystore
 *.jks
+/.local-audio/

@@ -4,6 +4,7 @@ import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-au
 import { CryptoDigestAlgorithm, digestStringAsync, randomUUID } from 'expo-crypto';
 import { Directory, File, Paths } from 'expo-file-system';
 import { audioUrl } from './api';
+import { waitForAudioTransition } from './audio-transition.mjs';
 
 const maxTrackBytes = 8 * 1024 * 1024;
 const maxCacheBytes = 12 * 1024 * 1024;
@@ -94,15 +95,18 @@ export function useLessonAudio() {
   const player = useAudioPlayer(null);
   const status = useAudioPlayerStatus(player);
   const sequence = useRef(0);
+  const transition = useRef(null);
   const [pending, setPending] = useState(false);
   const [audioError, setAudioError] = useState('');
 
   useEffect(() => () => {
     sequence.current += 1;
+    transition.current?.cancel();
   }, []);
 
   const stop = useCallback(() => {
     sequence.current += 1;
+    transition.current?.cancel();
     player.pause();
     setPending(false);
     setAudioError('');
@@ -115,27 +119,57 @@ export function useLessonAudio() {
     return () => listener.remove();
   }, [stop]);
 
-  async function play(path, options = {}) {
-    const rate = typeof options?.rate === 'number' ? options.rate : 1.0;
+  const playSequence = useCallback(async (paths, options = {}) => {
+    const tracks = paths.filter(Boolean);
+    if (tracks.length === 0) return;
+
+    const rate = typeof options.rate === 'number' ? options.rate : 1.0;
     stop();
     const attempt = sequence.current;
     setPending(true);
+    let playbackFailed = false;
     try {
-      const uri = await cachedTrack(path);
-      if (attempt !== sequence.current) return;
-      await setAudioModeAsync({ interruptionMode: 'doNotMix', shouldPlayInBackground: false });
-      if (attempt !== sequence.current) return;
-      player.replace({ uri });
-      if (typeof player.setPlaybackRate === 'function' && rate !== 1.0) {
-        player.setPlaybackRate(rate);
-      }
-      player.play();
-    } catch {
-      if (attempt === sequence.current) setAudioError('Audio could not be played. Try again.');
-    } finally {
-      if (attempt === sequence.current) setPending(false);
-    }
-  }
+      for (const [index, path] of tracks.entries()) {
+        if (attempt !== sequence.current) return;
+        let uri;
+        try {
+          uri = await cachedTrack(path);
+        } catch {
+          playbackFailed = true;
+          continue;
+        }
+        if (attempt !== sequence.current) return;
+        await setAudioModeAsync({ interruptionMode: 'doNotMix', shouldPlayInBackground: false });
+        if (attempt !== sequence.current) return;
 
-  return { play, stop, pending, playing: status.playing, audioError };
+        player.replace({ uri });
+        player.setPlaybackRate?.(rate);
+
+        if (index < tracks.length - 1) {
+          const next = waitForAudioTransition(player);
+          transition.current = next;
+          player.play();
+          const completed = await next.finished;
+          if (attempt !== sequence.current) return;
+          transition.current = null;
+          if (!completed) playbackFailed = true;
+        } else {
+          player.play();
+        }
+      }
+    } catch {
+      playbackFailed = true;
+    } finally {
+      if (attempt === sequence.current) {
+        transition.current?.cancel();
+        transition.current = null;
+        if (playbackFailed) setAudioError('Some audio could not be played. Try again.');
+        setPending(false);
+      }
+    }
+  }, [player, stop]);
+
+  const play = useCallback((path, options) => playSequence([path], options), [playSequence]);
+
+  return { play, playSequence, stop, pending, playing: status.playing, audioError };
 }

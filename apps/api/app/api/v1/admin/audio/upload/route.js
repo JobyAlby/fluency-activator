@@ -1,3 +1,4 @@
+import { AUDIO_ROLES, audioTextForRole } from "../../../../../../lib/audio-role.mjs";
 import { normalizeUploadedAudioToMp3 } from "../../../../../../lib/audio-pipeline.mjs";
 import { linkAssetToRevision } from "../../../../../../lib/audio-queue.mjs";
 import { recordAuditLog } from "../../../../../../lib/audit.mjs";
@@ -21,6 +22,9 @@ export async function POST(request) {
   const file = formData.get("file");
   const exerciseRevisionId = String(formData.get("exerciseRevisionId") || "").trim();
 
+  const role = String(formData.get("role") || "PRIMARY");
+  if (!AUDIO_ROLES.includes(role)) return jsonError(400, "INVALID_ROLE", "Choose a valid recording type.");
+
   if (!exerciseRevisionId) {
     return jsonError(400, "MISSING_REVISION", "Select an exercise revision for this recording.");
   }
@@ -33,7 +37,7 @@ export async function POST(request) {
 
   const revision = await db.exerciseRevision.findUnique({
     where: { id: exerciseRevisionId },
-    select: { id: true, answer: true },
+    select: { id: true, answer: true, prompt: true, metadata: true },
   });
   if (!revision) {
     return jsonError(404, "REVISION_NOT_FOUND", "Exercise revision not found.");
@@ -65,8 +69,8 @@ export async function POST(request) {
         provider: "manual",
         model: "manual-upload",
         voice: "human",
-        language: "en-US",
-        text: revision.answer,
+        language: role === "PRIMARY" ? "en-US" : "ml-IN",
+        text: audioTextForRole(revision, role),
         mimeType: "audio/mpeg",
         byteSize: normalized.byteSize,
         createdById: access.user.id,
@@ -77,14 +81,14 @@ export async function POST(request) {
       },
     });
 
-    await linkAssetToRevision(db, { exerciseRevisionId, audioAsset: asset });
+    await linkAssetToRevision(db, { exerciseRevisionId, audioAsset: asset, role });
 
     await recordAuditLog({
       actorId: access.user.id,
       action: "AUDIO_MANUAL_UPLOADED",
       targetType: "AudioAsset",
       targetId: asset.id,
-      details: { exerciseRevisionId, filename: file.name, byteSize: normalized.byteSize },
+      details: { exerciseRevisionId, role, filename: file.name, byteSize: normalized.byteSize },
     });
 
     return jsonOk({ asset }, 201);
